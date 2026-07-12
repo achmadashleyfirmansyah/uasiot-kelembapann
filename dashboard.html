@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dashboard IoT - Suhu &amp; Kelembapan (AES Encrypted)</title>
+
+<!-- MQTT.js untuk koneksi WebSocket ke broker MQTT -->
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<!-- CryptoJS untuk dekripsi AES -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js"></script>
+
+<style>
+  :root{
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-2: #1f232c;
+    --border: #2a2f3a;
+    --text: #e8eaed;
+    --muted: #8a8f9c;
+    --accent: #ffb000;
+    --accent-dark: #cc8c00;
+    --ok: #29c46c;
+    --danger: #ff5252;
+    --info: #4ea8ff;
+  }
+
+  *{ box-sizing: border-box; }
+
+  body{
+    margin:0;
+    font-family: 'Segoe UI', Roboto, Arial, sans-serif;
+    background: linear-gradient(160deg, #0f1115 0%, #14161c 100%);
+    color: var(--text);
+    min-height:100vh;
+    padding: 24px;
+  }
+
+  header{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    max-width: 1100px;
+    margin: 0 auto 24px auto;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  header h1{
+    font-size: 22px;
+    margin:0;
+    display:flex;
+    align-items:center;
+    gap:10px;
+  }
+
+  header h1 .bee{
+    width: 34px; height:34px;
+    background: var(--accent);
+    border-radius:50%;
+    display:flex;align-items:center;justify-content:center;
+    font-size:18px;
+  }
+
+  .status-pill{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    background: var(--panel);
+    border:1px solid var(--border);
+    padding:8px 14px;
+    border-radius: 999px;
+    font-size: 13px;
+  }
+
+  .dot{
+    width:10px;height:10px;border-radius:50%;
+    background: var(--danger);
+    box-shadow: 0 0 8px var(--danger);
+    transition: all .3s ease;
+  }
+  .dot.connected{
+    background: var(--ok);
+    box-shadow: 0 0 8px var(--ok);
+  }
+
+  .container{
+    max-width: 1100px;
+    margin: 0 auto;
+    display:grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 18px;
+  }
+
+  .card{
+    background: var(--panel);
+    border:1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+    position: relative;
+    overflow:hidden;
+  }
+
+  .card.metric{
+    display:flex;
+    flex-direction:column;
+    justify-content:space-between;
+    min-height: 150px;
+  }
+
+  .metric .label{
+    color: var(--muted);
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+  }
+
+  .metric .value{
+    font-size: 42px;
+    font-weight: 700;
+    margin-top: 6px;
+  }
+
+  .metric .value .unit{
+    font-size: 18px;
+    color: var(--muted);
+    font-weight: 500;
+    margin-left:4px;
+  }
+
+  .metric.suhu .value{ color: #ff8a3d; }
+  .metric.hum .value{ color: #4ea8ff; }
+
+  .relay-card{
+    grid-column: span 1;
+  }
+
+  .relay-row{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .relay-row:last-child{ border-bottom:none; }
+
+  .relay-name{
+    display:flex;
+    flex-direction:column;
+  }
+  .relay-name b{ font-size:15px; }
+  .relay-name span{ font-size:12px; color:var(--muted); }
+
+  .badge{
+    font-size: 12px;
+    font-weight:700;
+    padding: 5px 12px;
+    border-radius: 999px;
+    letter-spacing:.03em;
+  }
+  .badge.on{
+    background: rgba(41,196,108,0.15);
+    color: var(--ok);
+    border: 1px solid rgba(41,196,108,0.4);
+  }
+  .badge.off{
+    background: rgba(138,143,156,0.12);
+    color: var(--muted);
+    border: 1px solid var(--border);
+  }
+
+  .full-width{
+    grid-column: 1 / -1;
+  }
+
+  .alarm-banner{
+    background: rgba(255,82,82,0.1);
+    border: 1px solid rgba(255,82,82,0.4);
+    color: var(--danger);
+    padding: 14px 18px;
+    border-radius: 12px;
+    display:none;
+    align-items:center;
+    gap:10px;
+    font-weight:600;
+  }
+  .alarm-banner.active{ display:flex; }
+
+  .log-box{
+    background: var(--panel-2);
+    border-radius: 10px;
+    padding: 12px;
+    font-family: 'Consolas', monospace;
+    font-size: 12px;
+    color: var(--muted);
+    max-height: 160px;
+    overflow-y: auto;
+    line-height: 1.6;
+  }
+
+  .section-title{
+    font-size: 14px;
+    color: var(--muted);
+    margin: 0 0 10px 0;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+  }
+
+  .settings-toggle{
+    background:none;
+    border:1px solid var(--border);
+    color: var(--muted);
+    font-size:12px;
+    padding:6px 12px;
+    border-radius:8px;
+    cursor:pointer;
+  }
+  .settings-toggle:hover{ color: var(--text); border-color: var(--accent);}
+
+  .settings-panel{
+    display:none;
+    margin-top:14px;
+    gap:10px;
+    flex-direction:column;
+  }
+  .settings-panel.open{ display:flex; }
+
+  .settings-panel label{
+    font-size:12px;
+    color: var(--muted);
+    margin-bottom:4px;
+    display:block;
+  }
+  .settings-panel input{
+    width:100%;
+    background: var(--panel-2);
+    border:1px solid var(--border);
+    color: var(--text);
+    padding: 8px 10px;
+    border-radius:8px;
+    font-size:13px;
+  }
+  .settings-grid{
+    display:grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px,1fr));
+    gap:10px;
+  }
+  .save-btn{
+    margin-top:6px;
+    background: var(--accent);
+    color:#1a1a1a;
+    border:none;
+    font-weight:700;
+    padding:10px;
+    border-radius:8px;
+    cursor:pointer;
+  }
+  .save-btn:hover{ background: var(--accent-dark); }
+
+  .timestamp{
+    color: var(--muted);
+    font-size:12px;
+    margin-top:8px;
+  }
+
+  .relay-note{
+    font-size:12px;
+    color: var(--muted);
+    background: var(--panel-2);
+    border-radius:8px;
+    padding:10px 12px;
+    margin-top: 4px;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1><span class="bee">🐝</span> Dashboard Monitoring IoT</h1>
+  <div class="status-pill">
+    <div class="dot" id="connDot"></div>
+    <span id="connText">Menghubungkan...</span>
+  </div>
+</header>
+
+<div class="container">
+
+  <!-- ALARM -->
+  <div class="full-width alarm-banner" id="alarmBanner">
+    ⚠️ ALARM AKTIF — Suhu terlalu tinggi atau kelembapan terlalu rendah!
+  </div>
+
+  <!-- SUHU -->
+  <div class="card metric suhu">
+    <div class="label">Suhu</div>
+    <div class="value"><span id="suhuVal">--</span><span class="unit">°C</span></div>
+    <div class="timestamp" id="suhuTime">Menunggu data...</div>
+  </div>
+
+  <!-- KELEMBAPAN -->
+  <div class="card metric hum">
+    <div class="label">Kelembapan</div>
+    <div class="value"><span id="humVal">--</span><span class="unit">%</span></div>
+    <div class="timestamp" id="humTime">Menunggu data...</div>
+  </div>
+
+  <!-- RELAY STATUS -->
+  <div class="card relay-card">
+    <div class="section-title">Status Relay (Otomatis)</div>
+
+    <div class="relay-row">
+      <div class="relay-name">
+        <b>Relay 1</b>
+        <span>Aktif jika suhu &gt; 30°C</span>
+      </div>
+      <span class="badge off" id="relay1Badge">OFF</span>
+    </div>
+
+    <div class="relay-row">
+      <div class="relay-name">
+        <b>Relay 2</b>
+        <span>Aktif jika kelembapan &lt; 60%</span>
+      </div>
+      <span class="badge off" id="relay2Badge">OFF</span>
+    </div>
+
+    <div class="relay-note">
+      ℹ️ Relay dikontrol otomatis oleh ESP32 berdasarkan pembacaan sensor. Dashboard ini hanya menampilkan status terkini secara realtime.
+    </div>
+  </div>
+
+  <!-- LOG -->
+  <div class="card full-width">
+    <div class="section-title" style="display:flex; justify-content:space-between; align-items:center;">
+      <span>Log Pesan Masuk (Realtime)</span>
+      <button class="settings-toggle" onclick="toggleSettings()">⚙ Pengaturan Koneksi</button>
+    </div>
+    <div class="log-box" id="logBox">Menunggu koneksi MQTT...</div>
+
+    <div class="settings-panel" id="settingsPanel">
+      <div class="settings-grid">
+        <div>
+          <label>Broker Host</label>
+          <input id="cfgHost" value="broker.hivemq.com">
+        </div>
+        <div>
+          <label>Port (WebSocket Secure)</label>
+          <input id="cfgPort" value="8884">
+        </div>
+        <div>
+          <label>Topic Data Sensor</label>
+          <input id="cfgTopic" value="uasiot/kelembapan">
+        </div>
+        <div>
+          <label>AES Key (16 karakter)</label>
+          <input id="cfgKey" value="UASIOT2025SECKEY">
+        </div>
+        <div>
+          <label>AES IV (16 karakter)</label>
+          <input id="cfgIv" value="1234567890ABCDEF">
+        </div>
+      </div>
+      <button class="save-btn" onclick="applySettingsAndReconnect()">Simpan &amp; Hubungkan Ulang</button>
+    </div>
+  </div>
+
+</div>
+
+<script>
+/* ==========================================================
+   KONFIGURASI — HARUS SAMA DENGAN KODE ESP32 (.ino)
+   ========================================================== */
+let MQTT_HOST  = "broker.hivemq.com";
+let MQTT_PORT  = 8884;              // port WebSocket Secure (WSS) HiveMQ public broker
+let MQTT_TOPIC = "uasiot/kelembapan";
+
+// AES key & IV HARUS identik dengan aes_key / aes_iv di file .ino
+let AES_KEY_STR = "UASIOT2025SECKEY"; // 16 karakter = 128-bit
+let AES_IV_STR  = "1234567890ABCDEF"; // 16 karakter
+
+let client = null;
+
+const connDot   = document.getElementById('connDot');
+const connText  = document.getElementById('connText');
+const logBox    = document.getElementById('logBox');
+
+function log(msg){
+  const time = new Date().toLocaleTimeString();
+  logBox.innerHTML = `[${time}] ${msg}<br>` + logBox.innerHTML;
+}
+
+function toggleSettings(){
+  document.getElementById('settingsPanel').classList.toggle('open');
+}
+
+function applySettingsAndReconnect(){
+  MQTT_HOST   = document.getElementById('cfgHost').value.trim();
+  MQTT_PORT   = parseInt(document.getElementById('cfgPort').value.trim());
+  MQTT_TOPIC  = document.getElementById('cfgTopic').value.trim();
+  AES_KEY_STR = document.getElementById('cfgKey').value.trim();
+  AES_IV_STR  = document.getElementById('cfgIv').value.trim();
+
+  if(AES_KEY_STR.length !== 16 || AES_IV_STR.length !== 16){
+    alert("AES Key dan IV harus tepat 16 karakter!");
+    return;
+  }
+
+  log("Pengaturan disimpan. Menghubungkan ulang...");
+  connectMQTT();
+}
+
+/* ==========================================================
+   DEKRIPSI AES (AES-128-CBC) — pasangan dari encryptAES() di ESP32
+   ========================================================== */
+function decryptAES(base64Cipher){
+  try{
+    const key = CryptoJS.enc.Utf8.parse(AES_KEY_STR);
+    const iv  = CryptoJS.enc.Utf8.parse(AES_IV_STR);
+
+    const decrypted = CryptoJS.AES.decrypt(
+      base64Cipher,
+      key,
+      { iv: iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7 }
+    );
+
+    const plaintext = decrypted.toString(CryptoJS.enc.Utf8);
+    return plaintext;
+  }catch(e){
+    log("⚠️ Gagal dekripsi: " + e.message);
+    return null;
+  }
+}
+
+/* ==========================================================
+   UPDATE TAMPILAN
+   ========================================================== */
+function updateDashboard(data){
+  const now = new Date().toLocaleTimeString();
+
+  if(typeof data.suhu !== "undefined"){
+    document.getElementById('suhuVal').textContent = parseFloat(data.suhu).toFixed(1);
+    document.getElementById('suhuTime').textContent = "Update: " + now;
+  }
+  if(typeof data.kelembapan !== "undefined"){
+    document.getElementById('humVal').textContent = parseFloat(data.kelembapan).toFixed(1);
+    document.getElementById('humTime').textContent = "Update: " + now;
+  }
+
+  setBadge('relay1Badge', !!data.relay1);
+  setBadge('relay2Badge', !!data.relay2);
+
+  const banner = document.getElementById('alarmBanner');
+  if(data.alarm){
+    banner.classList.add('active');
+  } else {
+    banner.classList.remove('active');
+  }
+}
+
+function setBadge(id, isOn){
+  const el = document.getElementById(id);
+  el.textContent = isOn ? "ON" : "OFF";
+  el.className = "badge " + (isOn ? "on" : "off");
+}
+
+/* ==========================================================
+   KONEKSI MQTT VIA WEBSOCKET (WSS)
+   ========================================================== */
+function connectMQTT(){
+  if(client){
+    try{ client.end(true); }catch(e){}
+  }
+
+  connDot.classList.remove('connected');
+  connText.textContent = "Menghubungkan...";
+
+  const url = `wss://${MQTT_HOST}:${MQTT_PORT}/mqtt`;
+  log("Menghubungkan ke " + url);
+
+  client = mqtt.connect(url, {
+    clientId: "webdash-" + Math.random().toString(16).substr(2, 8),
+    clean: true,
+    reconnectPeriod: 3000,
+    connectTimeout: 8000,
+  });
+
+  client.on('connect', () => {
+    connDot.classList.add('connected');
+    connText.textContent = "Terhubung";
+    log("✅ Terhubung ke broker MQTT");
+
+    client.subscribe(MQTT_TOPIC, (err) => {
+      if(!err){
+        log("📡 Subscribe ke topic: " + MQTT_TOPIC);
+      } else {
+        log("⚠️ Gagal subscribe: " + err.message);
+      }
+    });
+  });
+
+  client.on('message', (topic, message) => {
+    const cipherText = message.toString();
+    log("📥 Pesan diterima (terenkripsi): " + cipherText.substring(0, 40) + "...");
+
+    const plain = decryptAES(cipherText);
+    if(plain){
+      try{
+        const data = JSON.parse(plain);
+        log("🔓 Berhasil didekripsi: " + plain);
+        updateDashboard(data);
+      }catch(e){
+        log("⚠️ Hasil dekripsi bukan JSON valid");
+      }
+    }
+  });
+
+  client.on('reconnect', () => {
+    connText.textContent = "Menghubungkan ulang...";
+  });
+
+  client.on('error', (err) => {
+    log("❌ Error: " + err.message);
+    connDot.classList.remove('connected');
+    connText.textContent = "Error koneksi";
+  });
+
+  client.on('close', () => {
+    connDot.classList.remove('connected');
+    connText.textContent = "Terputus";
+  });
+}
+
+// Mulai koneksi saat halaman dimuat
+window.addEventListener('load', connectMQTT);
+</script>
+
+</body>
+</html>
